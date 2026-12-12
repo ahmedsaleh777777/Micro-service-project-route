@@ -6,6 +6,9 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 const GW = process.env.GATEWAY_URL || 'http://localhost:8080';
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@shop.local';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
+
 const SHOTS = process.env.SCREENSHOT_DIR;
 let browser;
 let page;
@@ -24,6 +27,12 @@ after(async () => browser && browser.close());
 
 const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const stockOf = async (name) => page.locator('.product', { hasText: name }).locator('.stock').innerText();
+async function openLoginPage() {
+  await page.goto(GW);
+  await page.evaluate(() => localStorage.removeItem('token'));
+  await page.reload();
+  await page.waitForSelector('#authView:not([hidden])');
+}
 
 test('customer journey: register → shop → order → notifications → cancel → logout', async () => {
   await page.goto(GW);
@@ -95,8 +104,10 @@ test('customer journey: register → shop → order → notifications → cancel
 });
 
 test('admin journey: add product → visible in shop', async () => {
-  await page.fill('input[name=email]', 'admin@shop.local');
-  await page.fill('input[name=password]', 'admin123');
+  await openLoginPage();
+
+  await page.fill('input[name=email]', ADMIN_EMAIL);
+  await page.fill('input[name=password]', ADMIN_PASSWORD);
   await page.click('#authSubmit');
   await page.waitForSelector('#adminTab:not([hidden])');
   await page.click('#adminTab');
@@ -117,8 +128,8 @@ test('admin journey: add product → visible in shop', async () => {
 });
 
 test('a wrong password shows an error, no JS errors anywhere', async () => {
-  await page.click('#logoutBtn');
-  await page.fill('input[name=email]', 'admin@shop.local');
+  await openLoginPage();
+  await page.fill('input[name=email]', ADMIN_EMAIL);
   await page.fill('input[name=password]', 'wrong-password');
   await page.click('#authSubmit');
   await page.waitForSelector('.toast.error:not([hidden])');

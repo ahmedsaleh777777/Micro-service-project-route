@@ -1,94 +1,362 @@
-# Microshop: 5 microservices + frontend + Postgres + Redis
+# Microshop – Microservices E-Commerce Platform
 
-```
+A containerized e-commerce application built with five application services: an API Gateway and four microservices, a frontend, PostgreSQL, and Redis.
+
+## Architecture
+
+```text
  Browser (frontend/)
-    │  HTTP  /  and  /api/*
-    ▼
- ┌──────────────┐  JWT auth · Redis rate-limit · token revocation · serves the SPA
- │   gateway    │──────────────────────────────────────────────────────────────┐
- └──┬────┬────┬─┘                                                              │
-    │    │    │    (x-internal-token + x-user-* headers)                       │
-    ▼    ▼    ▼                       ▼                                         │
- user-svc  product-svc ◄── HTTP ── order-svc        notification-svc           │
- :3001     :3002     (reserve/release) :3003          :3004                     │
-    │         │                         │                ▲                      │
-    │         │                         │   Redis Stream │ "events"             │
-    └─────────┴──── publish events ─────┴───────────────┘                      │
-    │         │                         │                │                      │
- users_db  products_db              orders_db      notifications_db   (Postgres, one DB per service)
-    └─────────────── Redis: cache · sessions/revocation · rate limit · event stream ──┘
+       |
+       | HTTP / REST
+       v
+ +------------------+
+ |     Gateway      |
+ | JWT / Routing    |
+ | Rate Limiting    |
+ +------------------+
+       |
+       +---------- User Service -------- PostgreSQL (users_db)
+       |
+       +---------- Product Service ----- PostgreSQL (products_db)
+       |                    |
+       |                    +----------- Stock Reservation
+       |
+       +---------- Order Service ------- PostgreSQL (orders_db)
+       |                    |
+       |                    +----------- Product Service
+       |
+       +---------- Notification Service - PostgreSQL (notifications_db)
+                              ^
+                              |
+                         Redis Streams
+
+ Redis:
+ - Application Cache
+ - Token Revocation
+ - Rate Limiting
+ - Login Protection
+ - Event Streaming
 ```
 
-| Service | Responsibility | Data | Cache / Redis use |
-|---|---|---|---|
-| **gateway** | Single entry point, JWT verification, routing, frontend hosting, aggregated `/api/health` | none | rate limiting, revoked-token check |
-| **user-service** | Register / login / logout / profile / admin user list | `users_db` | profile cache, token blacklist, login brute-force counter |
-| **product-service** | Catalogue + admin CRUD + atomic stock reservation | `products_db` | cache-aside for list & items, invalidated on every write |
-| **order-service** | Place / list / cancel orders (saga: reserve stock → persist → compensate on failure), idempotency keys | `orders_db` | per-user order cache, idempotency keys |
-| **notification-service** | Consumes domain events and creates in-app notifications | `notifications_db` | Redis Streams consumer group, unread-count cache |
+## Technology Stack
 
-Events on the `events` stream: `user.registered`, `order.created`, `order.cancelled`, `product.created`.
+| Component | Technology |
+|---|---|
+| Backend | Node.js |
+| Frontend | HTML, CSS, Vanilla JavaScript |
+| Database | PostgreSQL 16 |
+| Cache & Messaging | Redis 7 |
+| Authentication | JWT + bcrypt |
+| Containers | Docker |
+| Orchestration | Docker Compose |
+| Browser Testing | Playwright |
+| Automated Testing | Node.js Test Runner |
 
-## Run with Docker (recommended)
+## Microservices
+
+| Service | Responsibility | Database |
+|---|---|---|
+| Gateway | API routing, JWT verification, rate limiting, frontend hosting | None |
+| User Service | Registration, authentication, profiles, admin management | users_db |
+| Product Service | Product catalogue, admin CRUD, stock reservation | products_db |
+| Order Service | Order creation, cancellation, inventory coordination | orders_db |
+| Notification Service | Asynchronous event consumption and notifications | notifications_db |
+
+### Redis Integration
+
+Redis is used for:
+
+- Cache-aside caching.
+- JWT token revocation.
+- Login brute-force protection.
+- API rate limiting.
+- Redis Streams for asynchronous event processing.
+- Notification unread-count caching.
+- Idempotency support.
+
+### Event-Driven Communication
+
+The application uses Redis Streams with a consumer group for asynchronous notifications.
+
+Supported domain events include:
+
+- `user.registered`
+- `order.created`
+- `order.cancelled`
+- `product.created`
+
+The notification service consumes events and persists the resulting notifications in PostgreSQL.
+
+## Project Structure
+
+```text
+Micro-service-project-route/
+│
+├── compose.yaml
+├── .env.example
+├── .gitignore
+├── .dockerignore
+├── README.md
+│
+├── frontend/
+│   ├── index.html
+│   ├── app.js
+│   └── styles.css
+│
+├── infra/
+│   └── postgres/
+│       └── init.sql
+│
+├── services/
+│   ├── gateway/
+│   │   ├── Dockerfile
+│   │   └── src/
+│   ├── user-service/
+│   ├── product-service/
+│   ├── order-service/
+│   └── notification-service/
+│
+├── shared/
+│   └── lib/
+│
+├── scripts/
+│   ├── run-local.sh
+│   ├── test.sh
+│   └── sync-shared.sh
+│
+└── tests/
+    ├── package.json
+    ├── package-lock.json
+    ├── e2e.test.js
+    └── ui.test.js
+```
+
+Each service contains its own copy of shared libraries so it can be built independently.
+
+After modifying `shared/lib/`, run:
 
 ```bash
-cp .env.example .env        # change secrets for anything non-local
-docker compose up --build
+./scripts/sync-shared.sh
 ```
-Open **http://localhost:8080**. Admin demo account: `admin@shop.local` / `admin123`.
 
-Only the gateway is exposed. To run the tests against the compose stack, also expose Postgres/Redis
-(e.g. a `docker-compose.override.yml` mapping `5432:5432` and `6379:6379`) then:
+## Running with Docker Compose
+
+### Prerequisites
+
+- Docker Engine
+- Docker Compose V2
+
+### 1. Configure environment variables
+
+Create your local environment file:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and configure strong, unique values for:
+
+- POSTGRES_PASSWORD
+- JWT_SECRET
+- INTERNAL_TOKEN
+- ADMIN_PASSWORD
+
+Never commit `.env` to Git.
+
+### 2. Build and start the application
+
+```bash
+docker compose up --build -d
+```
+
+Check service status:
+
+```bash
+docker compose ps
+```
+
+### 3. Access the application
+
+Open:
+
+http://localhost:8080
+
+The initial administrator account is configured through:
+
+- `ADMIN_EMAIL`
+- `ADMIN_PASSWORD`
+
+The administrator is seeded when the account does not already exist. Changing these environment variables does not automatically update an existing administrator account in the persistent database.
+
+### 4. Health checks
+
+Gateway health:
+
+```bash
+curl http://localhost:8080/health
+```
+
+Aggregated application health:
+
+```bash
+curl http://localhost:8080/api/health
+```
+
+### 5. Stop the application
+
+```bash
+docker compose down
+```
+
+## Network Exposure
+
+Host-published ports are bound to `127.0.0.1`:
+
+| Component | Host Port | Binding |
+|---|---:|---|
+| Gateway | 8080 | 127.0.0.1 |
+| PostgreSQL | 5432 | 127.0.0.1 |
+| Redis | 6379 | 127.0.0.1 |
+| Product Service | 3002 | 127.0.0.1 |
+
+The remaining microservices communicate through the internal Docker bridge network.
+
+## Automated Testing
+
+The project includes API integration tests and frontend browser tests.
+
+### Prerequisites
+
+The Docker Compose application must be running.
+
+Install test dependencies:
+
+```bash
+npm ci --prefix tests
+```
+
+Install the Playwright Chromium browser:
+
+```bash
+cd tests
+npx playwright install chromium
+cd ..
+```
+
+### Run the complete test suite
 
 ```bash
 ./scripts/test.sh
 ```
 
-## Run without Docker
+The script loads environment variables from `.env` and executes both test suites.
 
-Needs Node 20+, PostgreSQL 14+ binaries and `redis-server` on the PATH (run as a non-root user):
+### API and Integration Tests
+
+`tests/e2e.test.js`
+
+21 automated tests covering:
+
+- Service health and database connectivity.
+- Frontend delivery.
+- Gateway security and internal route protection.
+- Authentication and authorization.
+- Registration and login validation.
+- Redis caching and invalidation.
+- Product catalogue and administration.
+- Order creation and stock reservation.
+- Insufficient stock handling.
+- Idempotency.
+- Order ownership and isolation.
+- Order cancellation and stock restoration.
+- Concurrent order handling and overselling protection.
+- Asynchronous notifications through Redis Streams.
+- Notification access control.
+- JWT revocation on logout.
+- Redis-backed rate limiting.
+
+### Frontend Browser Tests
+
+`tests/ui.test.js`
+
+3 browser tests using Playwright and Chromium:
+
+1. Customer journey: registration, shopping, checkout, notifications, cancellation, and logout.
+2. Administrator journey: login, product creation, and product visibility.
+3. Invalid password handling and frontend JavaScript error checks.
+
+### Expected Test Results
+
+| Test Suite | Tests |
+|---|---:|
+| API & Integration | 21 |
+| Frontend Browser | 3 |
+| **Total** | **24** |
+
+All tests are expected to pass.
+
+## Running Without Docker
+
+The project also provides a local execution script.
+
+### Prerequisites
+
+- Node.js 20+
+- PostgreSQL 14+
+- Redis Server
+
+Start the application:
 
 ```bash
-./scripts/run-local.sh           # starts Postgres(5433), Redis(6380), all services, gateway(8080)
-./scripts/run-local.sh --test    # same, then runs the API/integration suite
+./scripts/run-local.sh
 ```
 
-## Tests
+Start the application and execute the API test suite:
 
-* `tests/e2e.test.js`: 21 API/integration tests through the gateway, checking Postgres and Redis directly:
-  health of every service's DB + cache, frontend serving, security (gateway bypass, header spoofing,
-  path traversal to internal routes, roles), registration/login/bcrypt storage, cache HIT/MISS and
-  invalidation, cross-service ordering, no partial reservation on insufficient stock, idempotency,
-  order isolation between users, cancel → stock release, **no overselling under 12 concurrent orders**,
-  async notifications via Redis Streams (all events acked), logout revocation, rate-limit headers.
-* `tests/ui.test.js`: 3 headless-browser tests of the real frontend: register → shop → cart → order →
-  stock updates → notifications badge → cancel → logout, plus the admin flow and error handling.
+```bash
+./scripts/run-local.sh --test
+```
 
-## API (through the gateway)
+## API Reference
 
-| Method | Path | Auth |
+All endpoints are accessed through the Gateway.
+
+| Method | Endpoint | Authorization |
 |---|---|---|
-| POST | `/api/users/register`, `/api/users/login` | public |
-| POST | `/api/users/logout` · GET/PATCH `/api/users/me` | user |
-| GET | `/api/users` | admin |
-| GET | `/api/products`, `/api/products/:id` | public |
-| POST/PATCH/DELETE | `/api/products[/:id]` | admin |
-| POST | `/api/orders` (optional `Idempotency-Key` header) | user |
-| GET | `/api/orders`, `/api/orders/:id` · POST `/api/orders/:id/cancel` | user (own) / admin |
-| GET | `/api/notifications`, `/api/notifications/unread-count` | user |
-| POST | `/api/notifications/:id/read`, `/api/notifications/read-all` | user |
-| GET | `/api/health` | public |
+| POST | `/api/users/register` | Public |
+| POST | `/api/users/login` | Public |
+| POST | `/api/users/logout` | User |
+| GET | `/api/users/me` | User |
+| PATCH | `/api/users/me` | User |
+| GET | `/api/users` | Admin |
+| GET | `/api/products` | Public |
+| GET | `/api/products/:id` | Public |
+| POST | `/api/products` | Admin |
+| PATCH | `/api/products/:id` | Admin |
+| DELETE | `/api/products/:id` | Admin |
+| POST | `/api/orders` | User |
+| GET | `/api/orders` | User |
+| GET | `/api/orders/:id` | Owner / Admin |
+| POST | `/api/orders/:id/cancel` | User |
+| GET | `/api/notifications` | User |
+| GET | `/api/notifications/unread-count` | User |
+| POST | `/api/notifications/:id/read` | User |
+| POST | `/api/notifications/read-all` | User |
+| GET | `/api/health` | Public |
 
-## Project layout
+Order creation supports the optional `Idempotency-Key` header.
 
-```
-docker-compose.yml   infra/postgres/init.sql   .env.example
-frontend/            index.html · app.js · styles.css (vanilla JS, no build step)
-services/<name>/     package.json · Dockerfile · src/index.js · src/lib/ (copied from shared/)
-shared/lib/          log · db · redis (cache + events) · http (app, auth, errors)
-scripts/             run-local.sh · test.sh · sync-shared.sh
-tests/               e2e.test.js · ui.test.js
-```
+---
 
-Each service ships its own copy of `shared/lib` so it can be built and deployed independently.
-Edit `shared/lib/*` then run `./scripts/sync-shared.sh`.
+## Security Notes
+
+- Environment secrets are stored in `.env`.
+- `.env` is excluded from Git.
+- `.env.example` contains placeholders only.
+- Internal services communicate through the Docker network.
+- Gateway authentication uses JWT.
+- Passwords are stored using bcrypt hashing.
+- Redis supports token revocation and login protection.
+- Rate limiting is applied at the Gateway.
+
+**Never commit production credentials, private keys, or real environment secrets to the repository.**

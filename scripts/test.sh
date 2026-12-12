@@ -1,23 +1,46 @@
 #!/usr/bin/env bash
-# Runs the API/integration suite (and the browser suite if Playwright is installed)
-# against an already-running stack (docker compose up, or ./scripts/run-local.sh).
-#
-#   ./scripts/test.sh                      # defaults match docker-compose
-#   GATEWAY_URL=... REDIS_URL=... DATABASE_BASE_URL=... ./scripts/test.sh
 set -euo pipefail
-cd "$(dirname "$0")/../tests"
-[ -d node_modules ] || npm install --no-audit --no-fund
 
-export GATEWAY_URL=${GATEWAY_URL:-http://localhost:8080}
-export REDIS_URL=${REDIS_URL:-redis://localhost:6379}
-export DATABASE_BASE_URL=${DATABASE_BASE_URL:-postgres://app:app_password@localhost:5432}
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
-echo "▶ API + integration tests against $GATEWAY_URL"
+# Load local environment
+if [[ -f .env ]]; then
+    set -a
+    source .env
+    set +a
+fi
+
+export GATEWAY_URL="${GATEWAY_URL:-http://localhost:8080}"
+export REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379}"
+
+export POSTGRES_USER="${POSTGRES_USER:-app}"
+export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-app_password}"
+
+export DATABASE_BASE_URL="${DATABASE_BASE_URL:-postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432}"
+
+export PRODUCT_DIRECT_URL="${PRODUCT_DIRECT_URL:-http://127.0.0.1:3002}"
+
+export ADMIN_EMAIL="${ADMIN_EMAIL:-admin@shop.local}"
+export ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin123}"
+
+# Install dependencies if missing
+if [[ ! -d "$ROOT_DIR/tests/node_modules" ]]; then
+    npm ci --prefix "$ROOT_DIR/tests" --no-audit --no-fund
+fi
+
+cd "$ROOT_DIR/tests"
+
+echo "===== API + INTEGRATION TESTS ====="
 node --test --test-concurrency=1 e2e.test.js
 
-if node -e "require.resolve('playwright')" 2>/dev/null; then
-  echo "▶ Browser (frontend) tests"
-  node --test --test-concurrency=1 ui.test.js
+echo "===== FRONTEND BROWSER TESTS ====="
+
+if node -e "require.resolve('playwright')" >/dev/null 2>&1; then
+    node --test --test-concurrency=1 ui.test.js
 else
-  echo "ℹ skipping browser tests (run: cd tests && npm i -D playwright && npx playwright install chromium)"
+    echo "ERROR: Playwright is not installed."
+    exit 1
 fi
+
+echo "===== ALL TESTS COMPLETED SUCCESSFULLY ====="
